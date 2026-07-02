@@ -8,6 +8,7 @@ import com.medic.auth.infrastructure.rest.dto.LoginResponse;
 import com.medic.auth.infrastructure.security.JwtTokenProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -32,6 +33,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider tokenProvider;
     private final AuthenticationManager authenticationManager;
+    private final boolean debugAutoVerify;
 
     public AuthService(JpaUserRepository userRepository,
                        JpaRoleRepository roleRepository,
@@ -40,7 +42,8 @@ public class AuthService {
                        OutboxUserEventPublisher eventPublisher,
                        PasswordEncoder passwordEncoder,
                        JwtTokenProvider tokenProvider,
-                       AuthenticationManager authenticationManager) {
+                       AuthenticationManager authenticationManager,
+                       @Value("${medic.auth.debug-auto-verify:false}") boolean debugAutoVerify) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.verificationTokenRepository = verificationTokenRepository;
@@ -49,15 +52,18 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.authenticationManager = authenticationManager;
+        this.debugAutoVerify = debugAutoVerify;
     }
 
     @Transactional
-    public void register(String email, String password, String fullName, String phone) {
+    public boolean register(String email, String password, String fullName, String phone, boolean debugAutoVerifyRequested) {
         logger.info("Registering new user with email: {}", email);
 
         if (userRepository.existsByEmail(email)) {
             throw new UserAlreadyExistsException(email);
         }
+
+        boolean effectiveDebugAutoVerify = debugAutoVerify && debugAutoVerifyRequested;
 
         Role patientRole = roleRepository.findByName(UserRole.PACIENTE)
                 .orElseThrow(() -> new IllegalStateException("PACIENTE role not found"));
@@ -68,11 +74,16 @@ public class AuthService {
         user.setFullName(fullName);
         user.setPhone(phone);
         user.setRole(patientRole);
-        user.setActive(false);
-        user.setEmailVerified(false);
+        user.setActive(effectiveDebugAutoVerify);
+        user.setEmailVerified(effectiveDebugAutoVerify);
 
         User savedUser = userRepository.save(user);
         logger.info("User created with id: {}", savedUser.getId());
+
+        if (effectiveDebugAutoVerify) {
+            logger.warn("Debug auto-verify was requested and enabled. User {} was registered as active and email-verified without notifier flow.", savedUser.getEmail());
+            return true;
+        }
 
         // Generate verification token
         EmailVerificationToken token = new EmailVerificationToken();
@@ -84,6 +95,7 @@ public class AuthService {
         // Publish event via Outbox
         eventPublisher.publishUserRegistered(savedUser, token.getToken());
         logger.info("User registration event published for user: {}", savedUser.getEmail());
+        return false;
     }
 
     @Transactional
