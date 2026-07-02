@@ -51,6 +51,11 @@ jwt:
   refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000}  # 7 days
   issuer: medic-auth-service
 
+# Auth development switches
+medic:
+  auth:
+    debug-auto-verify: ${AUTH_DEBUG_AUTO_VERIFY:false}
+
 # Outbox Relay Configuration
 outbox:
   relay:

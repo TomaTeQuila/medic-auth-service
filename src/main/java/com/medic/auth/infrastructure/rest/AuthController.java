@@ -20,9 +20,27 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<Map<String, String>> register(@RequestBody RegisterRequest request) {
-        authService.register(request.email(), request.password(), request.fullName(), request.phone());
+        boolean debugAutoVerify = authService.register(
+                request.email(),
+                request.password(),
+                request.fullName(),
+                request.phone(),
+                Boolean.TRUE.equals(request.debugAutoVerify())
+        );
+
+        if (debugAutoVerify) {
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(Map.of(
+                            "message", "Registration successful. Debug auto-verify is enabled, so the account can login immediately.",
+                            "debugAutoVerify", "true"
+                    ));
+        }
+
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(Map.of("message", "Registration successful. Please check your email to verify your account."));
+                .body(Map.of(
+                        "message", "Registration successful. Please check your email to verify your account.",
+                        "debugAutoVerify", "false"
+                ));
     }
 
     @PostMapping("/verify-email")

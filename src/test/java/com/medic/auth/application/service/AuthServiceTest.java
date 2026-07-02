@@ -49,7 +49,7 @@ class AuthServiceTest {
         authService = new AuthService(
                 userRepository, roleRepository, verificationTokenRepository,
                 refreshTokenRepository, eventPublisher, passwordEncoder,
-                tokenProvider, authenticationManager
+                tokenProvider, authenticationManager, false
         );
     }
 
@@ -77,13 +77,76 @@ class AuthServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         // When
-        authService.register(email, password, fullName, phone);
+        boolean debugAutoVerify = authService.register(email, password, fullName, phone, false);
 
         // Then
+        assertFalse(debugAutoVerify);
         verify(userRepository).existsByEmail(email);
         verify(userRepository).save(any(User.class));
         verify(verificationTokenRepository).save(any(EmailVerificationToken.class));
         verify(eventPublisher).publishUserRegistered(any(User.class), anyString());
+    }
+
+    @Test
+    void register_ShouldAutoVerifyAndSkipNotifier_WhenDebugAutoVerifyIsEnabledAndRequested() {
+        // Given
+        authService = new AuthService(
+                userRepository, roleRepository, verificationTokenRepository,
+                refreshTokenRepository, eventPublisher, passwordEncoder,
+                tokenProvider, authenticationManager, true
+        );
+
+        String email = "debug@test.com";
+        Role patientRole = new Role(UserRole.PACIENTE);
+        patientRole.setId(1L);
+
+        when(userRepository.existsByEmail(email)).thenReturn(false);
+        when(roleRepository.findByName(UserRole.PACIENTE)).thenReturn(Optional.of(patientRole));
+        when(passwordEncoder.encode("password123")).thenReturn("hashedPassword");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        // When
+        boolean debugAutoVerify = authService.register(email, "password123", "Debug User", "+56912345678", true);
+
+        // Then
+        assertTrue(debugAutoVerify);
+        verify(userRepository).save(argThat(user ->
+                Boolean.TRUE.equals(user.getActive())
+                        && Boolean.TRUE.equals(user.getEmailVerified())
+        ));
+        verify(verificationTokenRepository, never()).save(any());
+        verify(eventPublisher, never()).publishUserRegistered(any(), any());
+    }
+
+    @Test
+    void register_ShouldUseNotifierFlow_WhenDebugAutoVerifyIsEnabledButNotRequested() {
+        // Given
+        authService = new AuthService(
+                userRepository, roleRepository, verificationTokenRepository,
+                refreshTokenRepository, eventPublisher, passwordEncoder,
+                tokenProvider, authenticationManager, true
+        );
+
+        String email = "debug-off@test.com";
+        Role patientRole = new Role(UserRole.PACIENTE);
+        patientRole.setId(1L);
+
+        User savedUser = new User();
+        savedUser.setId(1L);
+        savedUser.setEmail(email);
+
+        when(userRepository.existsByEmail(email)).thenReturn(false);
+        when(roleRepository.findByName(UserRole.PACIENTE)).thenReturn(Optional.of(patientRole));
+        when(passwordEncoder.encode("password123")).thenReturn("hashedPassword");
+        when(userRepository.save(any(User.class))).thenReturn(savedUser);
+
+        // When
+        boolean debugAutoVerify = authService.register(email, "password123", "Debug User", "+56912345678", false);
+
+        // Then
+        assertFalse(debugAutoVerify);
+        verify(verificationTokenRepository).save(any(EmailVerificationToken.class));
+        verify(eventPublisher).publishUserRegistered(any(), anyString());
     }
 
     @Test
@@ -94,7 +157,7 @@ class AuthServiceTest {
 
         // When & Then
         assertThrows(UserAlreadyExistsException.class, () ->
-                authService.register(email, "password", "Test", "+56912345678")
+                authService.register(email, "password", "Test", "+56912345678", false)
         );
 
         verify(userRepository, never()).save(any());
